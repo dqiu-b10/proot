@@ -8,6 +8,7 @@
 #include <sys/un.h>		/* strncpy */
 #include <sys/socket.h>		/* AF_UNIX, AF_INET */
 #include <arpa/inet.h>		/* inet_ntop */
+#include <unistd.h>
 #include <linux/net.h>		/* SYS_*, */
 #include "cli/note.h"
 #include "extension/extension.h"
@@ -33,6 +34,19 @@ typedef struct Config {
     Pending pending[NETCOOP_PENDING_MAX];
     unsigned long seq;
 } Config;
+
+static bool port_is_free(const struct sockaddr *sockaddr, socklen_t size)
+{
+    int fd, status, one = 1;
+
+    fd = socket(sockaddr->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+	return false;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    status = bind(fd, sockaddr, size);
+    close(fd);
+    return status == 0;
+}
 
 static void pending_add(Config *config, pid_t pid, word_t sockfd,
 			uint16_t old_port)
@@ -92,6 +106,11 @@ int change_inet_socket_port(Tracee *tracee, Config *config, word_t sockfd,
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
 	if (bind_mode && config->netcoop_mode && port_in != 0) {
+	    if (port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in))) {
+		VERBOSE(tracee, PORTMAP_VERBOSITY,
+			"ipv4 netcoop port free, kept: %d", htons(port_in));
+		return 0;
+	    }
 	    VERBOSE(tracee, PORTMAP_VERBOSITY,
 		    "ipv4 netcoop mode with: %d", htons(port_in));
 	    sockaddr->sin_port = 0;	// the system will assign an available port
@@ -126,6 +145,11 @@ int change_inet6_socket_port(Tracee *tracee, Config *config, word_t sockfd,
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
 	if (bind_mode && config->netcoop_mode && port_in != 0) {
+	    if (port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in6))) {
+		VERBOSE(tracee, PORTMAP_VERBOSITY,
+			"ipv6 netcoop port free, kept: %d", htons(port_in));
+		return 0;
+	    }
 	    VERBOSE(tracee, PORTMAP_VERBOSITY,
 		    "ipv6 netcoop mode with: %d", htons(port_in));
 	    sockaddr->sin6_port = 0;	// the system will assign an available port
