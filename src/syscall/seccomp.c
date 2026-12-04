@@ -341,8 +341,6 @@ static int set_seccomp_filters(const FilteredSysnum *sysnums)
 
 /* List of sysnums handled by PRoot.  */
 static FilteredSysnum proot_sysnums[] = {
-    { PR_accept, FILTER_SYSEXIT },
-    { PR_accept4, FILTER_SYSEXIT },
     { PR_access, 0 },
     { PR_acct, 0 },
     { PR_bind, 0 },
@@ -363,7 +361,6 @@ static FilteredSysnum proot_sysnums[] = {
     { PR_fstatat64, 0 },
     { PR_futimesat, 0 },
     { PR_getcwd, FILTER_SYSEXIT },
-    { PR_getpeername, FILTER_SYSEXIT },
     { PR_getsockname, FILTER_SYSEXIT },
     { PR_getxattr, 0 },
     { PR_inotify_add_watch, 0 },
