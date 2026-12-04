@@ -688,7 +688,7 @@ int translate_syscall_enter(Tracee *tracee)
 
 	    /* Prevent tracees from setting dumpable flag.
 	     * (Otherwise it could break tracee memory access)  */
-	    if (option == PR_SET_DUMPABLE) {
+	    if (option == PR_SET_DUMPABLE && arg2 != 1) {
 		set_sysnum(tracee, PR_void);
 		status = 0;
 	    }
