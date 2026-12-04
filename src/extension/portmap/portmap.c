@@ -17,13 +17,66 @@
 
 Extension *global_portmap_extension = NULL;
 
+#define NETCOOP_PENDING_MAX 128
+
+typedef struct Pending {
+    bool used;
+    pid_t pid;
+    word_t sockfd;
+    uint16_t old_port;
+    unsigned long seq;
+} Pending;
+
 typedef struct Config {
     PortMap portmap;
     bool netcoop_mode;
-    bool need_to_check_new_port;
-    uint16_t old_port;
-    word_t sockfd;
+    Pending pending[NETCOOP_PENDING_MAX];
+    unsigned long seq;
 } Config;
+
+static void pending_add(Config *config, pid_t pid, word_t sockfd,
+			uint16_t old_port)
+{
+    int i, slot = -1;
+    unsigned long oldest = (unsigned long) -1;
+
+    for (i = 0; i < NETCOOP_PENDING_MAX; i++) {
+	if (config->pending[i].used && config->pending[i].pid == pid
+	    && config->pending[i].sockfd == sockfd) {
+	    slot = i;
+	    break;
+	}
+    }
+    for (i = 0; slot < 0 && i < NETCOOP_PENDING_MAX; i++)
+	if (!config->pending[i].used)
+	    slot = i;
+    for (i = 0; slot < 0 && i < NETCOOP_PENDING_MAX; i++)
+	if (config->pending[i].seq < oldest) {
+	    oldest = config->pending[i].seq;
+	    slot = i;
+	}
+
+    config->pending[slot].used = true;
+    config->pending[slot].pid = pid;
+    config->pending[slot].sockfd = sockfd;
+    config->pending[slot].old_port = old_port;
+    config->pending[slot].seq = ++config->seq;
+}
+
+static int pending_find(Config *config, pid_t pid, word_t sockfd)
+{
+    int i, any = -1;
+
+    for (i = 0; i < NETCOOP_PENDING_MAX; i++) {
+	if (!config->pending[i].used || config->pending[i].sockfd != sockfd)
+	    continue;
+	if (config->pending[i].pid == pid)
+	    return i;
+	if (any < 0)
+	    any = i;
+    }
+    return any;
+}
 
 /**
  * Change the port of the socket address, if it maps with an entry.
@@ -38,14 +91,11 @@ int change_inet_socket_port(Tracee *tracee, Config *config, word_t sockfd,
     port_out = get_port(&config->portmap, port_in);
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
-	if (bind_mode && config->netcoop_mode
-	    && !config->need_to_check_new_port) {
+	if (bind_mode && config->netcoop_mode && port_in != 0) {
 	    VERBOSE(tracee, PORTMAP_VERBOSITY,
 		    "ipv4 netcoop mode with: %d", htons(port_in));
 	    sockaddr->sin_port = 0;	// the system will assign an available port
-	    config->old_port = port_in;	// we keep this one for adding a new entry
-	    config->need_to_check_new_port = true;
-	    config->sockfd = sockfd;
+	    pending_add(config, tracee->pid, sockfd, port_in);
 	    return 1;
 	}
 
@@ -75,14 +125,11 @@ int change_inet6_socket_port(Tracee *tracee, Config *config, word_t sockfd,
     port_out = get_port(&config->portmap, port_in);
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
-	if (bind_mode && config->netcoop_mode
-	    && !config->need_to_check_new_port) {
+	if (bind_mode && config->netcoop_mode && port_in != 0) {
 	    VERBOSE(tracee, PORTMAP_VERBOSITY,
 		    "ipv6 netcoop mode with: %d", htons(port_in));
 	    sockaddr->sin6_port = 0;	// the system will assign an available port
-	    config->old_port = port_in;	// we keep this one for adding a new entry
-	    config->need_to_check_new_port = true;
-	    config->sockfd = sockfd;
+	    pending_add(config, tracee->pid, sockfd, port_in);
 	    return 1;
 	}
 
@@ -110,7 +157,7 @@ int prepare_getsockname_chained_syscall(Tracee *tracee, Config *config,
     size = sizeof(sockaddr);
 
     /* we check that it's the correct socket */
-    if (sockfd != config->sockfd)
+    if (pending_find(config, tracee->pid, sockfd) < 0)
 	return 0;
 
     /* we allocate a memory place to store the socket address.
@@ -294,8 +341,7 @@ static int handle_sysenter_end(Tracee *tracee, Config *config)
 	    case SYS_LISTEN:{
 		    word_t sockfd;
 
-		    if (!config->netcoop_mode
-			|| !config->need_to_check_new_port)
+		    if (!config->netcoop_mode)
 			return 0;
 
 		    /* we retrieve this one from the listen() system call */
@@ -349,7 +395,7 @@ static int handle_sysenter_end(Tracee *tracee, Config *config)
     case PR_listen:{
 	    word_t sockfd;
 
-	    if (!config->netcoop_mode || !config->need_to_check_new_port)
+	    if (!config->netcoop_mode)
 		return 0;
 
 	    /* we retrieve this one from the listen() system call */
@@ -375,15 +421,13 @@ int add_changed_port_as_entry(Tracee *tracee, Config *config,
     struct sockaddr_in *sockaddr_in;
     struct sockaddr_in6 *sockaddr_in6;
     uint16_t port_in, port_out;
-
-    if (!config->need_to_check_new_port)
-	return 0;
-
+    int slot;
 
     if (sock_addr == 0)
 	return 0;
 
-    if (sockfd != config->sockfd)
+    slot = pending_find(config, tracee->pid, sockfd);
+    if (slot < 0)
 	return 0;
 
     if (result < 0)
@@ -397,7 +441,7 @@ int add_changed_port_as_entry(Tracee *tracee, Config *config,
     if (status < 0)
 	return status;
 
-    port_in = config->old_port;
+    port_in = config->pending[slot].old_port;
 
     if (sockaddr.sun_family == AF_INET) {
 	sockaddr_in = (struct sockaddr_in *) &sockaddr;
@@ -409,8 +453,7 @@ int add_changed_port_as_entry(Tracee *tracee, Config *config,
 	return 0;
 
     add_portmap_entry(htons(port_in), htons(port_out));
-    config->need_to_check_new_port = false;
-    config->sockfd = 0;
+    config->pending[slot].used = false;
 
     return 0;
 }
@@ -549,8 +592,8 @@ int portmap_callback(Extension *extension, ExtensionEvent event,
 	    config = talloc_get_type_abort(extension->config, Config);
 	    initialize_portmap(&config->portmap);
 	    config->netcoop_mode = false;
-	    config->need_to_check_new_port = false;
-	    config->sockfd = 0;
+	    memset(config->pending, 0, sizeof(config->pending));
+	    config->seq = 0;
 
 	    extension->filtered_sysnums = filtered_sysnums;
 
