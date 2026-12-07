@@ -29,12 +29,14 @@
 #include <string.h>		/* string(3), */
 #include <assert.h>		/* assert(3), */
 #include <stdio.h>		/* sscanf(3), */
+#include <stdlib.h>		/* atoi(3), */
 
 #include "path/canon.h"
 #include "path/path.h"
 #include "path/binding.h"
 #include "path/glue.h"
 #include "path/proc.h"
+#include "tracee/tracee.h"
 #include "extension/extension.h"
 
 /**
@@ -254,6 +256,14 @@ int canonicalize(Tracee *tracee, const char *user_path, bool deref_final,
 	status = join_paths(2, scratch_path, guest_path, component);
 	if (status < 0)
 	    return status;
+
+	/* /proc/<pid> exists only for this proot's own processes, so a guest cannot read the
+	 * command line or status of a process it does not run (another guest, or the
+	 * program that started proot).  */
+	if (strcmp(guest_path, "/proc") == 0 && component[0] >= '1' && component[0] <= '9'
+	    && strspn(component, "0123456789") == strlen(component)
+	    && get_tracee(tracee, (pid_t) atoi(component), false) == NULL)
+	    return -ENOENT;
 
 	/* Resolve bindings and check that a non-final
 	 * component exists and either is a directory or is a
