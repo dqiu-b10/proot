@@ -27,6 +27,7 @@ int add_entry(PortMap * portmap, uint16_t port_in, uint16_t port_out);
 uint16_t get_port(PortMap * portmap, uint16_t port_in);
 
 int add_portmap_entry(uint16_t port_in, uint16_t port_out);
+int add_reserved_port(uint16_t port);
 int activate_netcoop_mode();
 
 #endif				/* PORTMAP_H */

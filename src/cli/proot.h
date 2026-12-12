@@ -74,6 +74,8 @@ static int handle_option_p(Tracee * tracee, const Cli * cli,
 			   const char *value);
 static int handle_option_n(Tracee * tracee, const Cli * cli,
 			   const char *value);
+static int handle_option_reserve_port(Tracee * tracee, const Cli * cli,
+			   const char *value);
 #ifdef HAVE_PYTHON_EXTENSION
 static int handle_option_P(Tracee * tracee, const Cli * cli,
 			   const char *value);
@@ -363,6 +365,20 @@ Copyright (C) 2026 PRoot Developers, licensed under GPL v2 or later.",
 \tuse the same resulting port. This network \"cooperation\" makes it possible\n\
 \tto run multiple instances of a same program without worrying about the same ports\n\
 \tbeing used twice.",
+		 },
+		{.class = "Extension options",
+		 .arguments = {
+			       {.name = "--reserve-port",.separator =
+				'=',.value = "port"},
+			       {.name = NULL,.separator = '\0',.value =
+				NULL}},
+		 .handler = handle_option_reserve_port,
+		 .description = "In netcoop mode, move binds to *port* even when it is free.",
+		 .detail =
+		 "\tFor a port that a process outside this PRoot will bind later: a bind to it\n\
+\tgets a free port instead, as -n does for a port in use. Once this PRoot has\n\
+\tmoved a bind, its connect() calls to that port go to the new port; before\n\
+\tthat, they reach the real port. Repeat for more ports.",
 		 },
 #ifdef HAVE_PYTHON_EXTENSION
 		{.class = "Extension options",

@@ -30,6 +30,7 @@ typedef struct Pending {
 
 typedef struct Config {
     PortMap portmap;
+    PortMap reserved;	/* ports another process will bind: netcoop moves binds to them */
     bool netcoop_mode;
     Pending pending[NETCOOP_PENDING_MAX];
     unsigned long seq;
@@ -106,7 +107,8 @@ int change_inet_socket_port(Tracee *tracee, Config *config, word_t sockfd,
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
 	if (bind_mode && config->netcoop_mode && port_in != 0) {
-	    if (port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in))) {
+	    if (get_port(&config->reserved, port_in) == PORTMAP_DEFAULT_VALUE
+		&& port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in))) {
 		VERBOSE(tracee, PORTMAP_VERBOSITY,
 			"ipv4 netcoop port free, kept: %d", htons(port_in));
 		return 0;
@@ -145,7 +147,8 @@ int change_inet6_socket_port(Tracee *tracee, Config *config, word_t sockfd,
 
     if (port_out == PORTMAP_DEFAULT_VALUE) {
 	if (bind_mode && config->netcoop_mode && port_in != 0) {
-	    if (port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in6))) {
+	    if (get_port(&config->reserved, port_in) == PORTMAP_DEFAULT_VALUE
+		&& port_is_free((struct sockaddr *) sockaddr, sizeof(struct sockaddr_in6))) {
 		VERBOSE(tracee, PORTMAP_VERBOSITY,
 			"ipv6 netcoop port free, kept: %d", htons(port_in));
 		return 0;
@@ -583,6 +586,23 @@ int add_portmap_entry(uint16_t port_in, uint16_t port_out)
     }
 }
 
+/**
+ * Reserve @port: in netcoop mode a bind to it is moved to a free port even when it is free, because
+ * a process outside this tracee will bind it later. connect() is unchanged.
+ */
+int add_reserved_port(uint16_t port)
+{
+    if (global_portmap_extension == NULL)
+	return 0;
+    else {
+	Config *config =
+	    talloc_get_type_abort(global_portmap_extension->config,
+				  Config);
+	/* stored like add_portmap_entry's keys; the value only marks presence */
+	return add_entry(&config->reserved, ntohs(port), 1);
+    }
+}
+
 int activate_netcoop_mode()
 {
     if (global_portmap_extension != NULL) {
@@ -615,6 +635,7 @@ int portmap_callback(Extension *extension, ExtensionEvent event,
 
 	    config = talloc_get_type_abort(extension->config, Config);
 	    initialize_portmap(&config->portmap);
+	    initialize_portmap(&config->reserved);
 	    config->netcoop_mode = false;
 	    memset(config->pending, 0, sizeof(config->pending));
 	    config->seq = 0;

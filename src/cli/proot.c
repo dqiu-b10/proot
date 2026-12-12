@@ -349,6 +349,25 @@ static int handle_option_n(Tracee *tracee, const Cli *cli UNUSED,
     return status;
 }
 
+static int handle_option_reserve_port(Tracee *tracee, const Cli *cli UNUSED,
+				     const char *value)
+{
+    int status = 0;
+    int port = atoi(value);
+
+    if (port <= 0 || port > 65535) {
+	note(tracee, ERROR, USER, "--reserve-port: not a port: %s", value);
+	return -1;
+    }
+
+    if (global_portmap_extension == NULL)
+	status = initialize_extension(tracee, portmap_callback, value);
+    if (status < 0)
+	return status;
+
+    return add_reserved_port(port);
+}
+
 #ifdef HAVE_PYTHON_EXTENSION
 static int handle_option_P(Tracee *tracee, const Cli *cli UNUSED,
 			   const char *value)
